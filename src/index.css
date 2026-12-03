@@ -1,0 +1,22 @@
+:root {
+  font-family: 'DM Sans', 'Segoe UI', sans-serif;
+  color: #202523;
+  background: #f3f4f0;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  --ink: #202523;
+  --muted: #78817b;
+  --line: #e2e6df;
+  --paper: #fbfcf9;
+  --green: #2e765a;
+  --green-dark: #225c45;
+  --orange: #e78757;
+  --mono: 'DM Mono', Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button, input { font: inherit; }
+button { color: inherit; }
+::selection { color: #fff; background: #34785c; }
