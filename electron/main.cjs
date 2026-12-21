@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage } = require('electron')
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, safeStorage } = require('electron')
 const { execFile } = require('node:child_process')
 const { createHash, randomUUID, timingSafeEqual } = require('node:crypto')
 const fs = require('node:fs/promises')
@@ -546,6 +546,7 @@ ipcMain.handle('vault:save-credentials', async (event, serializedVault, slot) =>
 })
 
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(null)
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

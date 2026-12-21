@@ -156,10 +156,12 @@ type VaultDialogResult =
 
 function CreateVaultDialog({
   slot: initialSlot,
+  waitingForYubiKeyTouch,
   onClose,
   onCreate,
 }: {
   slot: '1' | '2'
+  waitingForYubiKeyTouch: boolean
   onClose: () => void
   onCreate: (request: CreateVaultRequest) => Promise<VaultDialogResult>
 }) {
@@ -216,7 +218,7 @@ function CreateVaultDialog({
             </select>
           </label>
           {keyFileMode === 'existing' &&           <label className="dialog-field">Choose key file<input type="file" accept=".key,.keyx,application/octet-stream" onChange={(event) => setKeyFile(event.target.files?.[0] ?? null)} /></label>}
-          <label className="quick-unlock-setting"><input type="checkbox" checked={useYubiKey} onChange={(event) => setUseYubiKey(event.target.checked)} /><span><b>Require YubiKey challenge-response</b><small>Uses an already-configured OTP slot; Latch does not program the key. YubiKey Manager CLI must be installed.</small></span></label>
+          <label className="quick-unlock-setting"><input type="checkbox" checked={useYubiKey} onChange={(event) => setUseYubiKey(event.target.checked)} /><span><b>Require YubiKey challenge-response</b><small>Uses an already-configured OTP slot; Latch does not program the key. YubiKey Manager CLI must be installed.{useYubiKey && ' Touch the key when it flashes.'}</small></span></label>
           {useYubiKey && <label className="dialog-field">YubiKey OTP slot
             <span className="segmented-control settings-slot" role="group" aria-label="YubiKey OTP slot">
               <button type="button" className={selectedSlot === '1' ? 'selected' : ''} onClick={() => setSelectedSlot('1')}>Slot 1</button>
@@ -227,6 +229,9 @@ function CreateVaultDialog({
           <footer className="entry-dialog-actions"><button className="cancel-button" type="button" onClick={onClose} disabled={busy}>Cancel</button><button className="save-entry-button" type="submit" disabled={busy}>{busy ? <span className="spinner" /> : <Save size={16} />}{busy ? 'Creating database' : 'Create database'}</button></footer>
         </form>
       </section>
+      {useYubiKey && waitingForYubiKeyTouch && <div className="yubikey-touch-overlay" role="status" aria-live="assertive" aria-atomic="true">
+        <div className="yubikey-touch-card"><Fingerprint size={44} aria-hidden="true" /><b>Touch your YubiKey now</b><span>Touch the key when it flashes to continue.</span></div>
+      </div>}
     </div>
   )
 }
@@ -254,7 +259,7 @@ function VaultSecurityDialog({
   protection: { hasMasterPassword: boolean; hasKeyFile: boolean; usesYubiKey: boolean; slot: '1' | '2' }
   keyFileName: string
   onClose: () => void
-  onSave: (request: CredentialChangeRequest) => Promise<CredentialChangeResult>
+  onSave: (request: CredentialChangeRequest, onYubiKeyTouchStateChange: (waiting: boolean) => void) => Promise<CredentialChangeResult>
 }) {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -265,6 +270,7 @@ function VaultSecurityDialog({
   const [useYubiKey, setUseYubiKey] = useState(protection.usesYubiKey)
   const [slot, setSlot] = useState<'1' | '2'>(protection.slot)
   const [busy, setBusy] = useState(false)
+  const [waitingForYubiKeyTouch, setWaitingForYubiKeyTouch] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
@@ -301,6 +307,10 @@ function VaultSecurityDialog({
       setError('Clear the new password field or uncheck Remove master password.')
       return
     }
+    if (!newPassword && confirmation) {
+      setError('Enter a new master password before confirming it.')
+      return
+    }
     if (newPassword && newPassword !== confirmation) {
       setError('The new master password confirmation does not match.')
       return
@@ -326,7 +336,7 @@ function VaultSecurityDialog({
       removeKeyFile,
       useYubiKey,
       slot,
-    })
+    }, setWaitingForYubiKeyTouch)
     if (result.ok) {
       setSuccess(`Credentials updated. Backup created: ${result.backupName}${result.warning ? ` ${result.warning}` : ''}`)
       setCurrentPassword('')
@@ -342,12 +352,13 @@ function VaultSecurityDialog({
     <div className="entry-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose() }}>
       <section className="entry-dialog" role="dialog" aria-modal="true" aria-labelledby="vault-security-title">
         <header className="entry-dialog-header"><div><p className="eyebrow">DATABASE SECURITY</p><h2 id="vault-security-title">Password and key factors</h2></div><button className="icon-button" type="button" onClick={onClose} disabled={busy} aria-label="Close dialog" title="Close dialog"><X size={18} /></button></header>
+        {(useYubiKey || protection.usesYubiKey) && <div className="yubikey-touch-note"><Fingerprint size={17} aria-hidden="true" /><span><b>Touch your YubiKey when prompted</b><small>Touch the key when it flashes to continue. You may need to touch it more than once.</small></span></div>}
         <form className="entry-form" onSubmit={(event) => void submit(event)}>
           {protection.hasMasterPassword
             ? <label className="dialog-field">Current master password<input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /></label>
             : <p className="settings-note">This database does not currently use a master password.</p>}
-          <label className="dialog-field">New master password<input type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} disabled={removePassword} placeholder="Leave blank to keep the current password" /></label>
-          {newPassword && <label className="dialog-field">Confirm new master password<input type="password" autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></label>}
+          <label className="dialog-field">New master password<input type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} disabled={removePassword} placeholder="Enter your new password" /></label>
+          <label className="dialog-field">Confirm new master password<input type="password" autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} disabled={removePassword} required={Boolean(newPassword)} placeholder="Re-enter the new master password" /></label>
           {protection.hasMasterPassword && <label className="quick-unlock-setting"><input type="checkbox" checked={removePassword} onChange={(event) => setRemovePassword(event.target.checked)} /><span><b>Remove master password</b><small>Requires another factor to remain enabled.</small></span></label>}
           <div className="credential-keyfile"><b>Key file</b><small>{protection.hasKeyFile && !removeKeyFile ? `Current key file: ${replacementKeyFile?.name ?? keyFileName}` : 'No key file will be used unless you select or generate one.'}</small>
             <label className="dialog-field">Add or replace with an existing key file<input type="file" accept=".key,.keyx,application/octet-stream" onChange={(event) => { setReplacementKeyFile(event.target.files?.[0] ?? null); setRemoveKeyFile(false) }} /></label>
@@ -367,6 +378,9 @@ function VaultSecurityDialog({
           <footer className="entry-dialog-actions"><button className="cancel-button" type="button" onClick={onClose} disabled={busy}>{success ? 'Done' : 'Cancel'}</button>{!success && <button className="save-entry-button" type="submit" disabled={busy}>{busy ? <span className="spinner" /> : <Save size={16} />}{busy ? 'Updating credentials' : 'Save credential changes'}</button>}</footer>
         </form>
       </section>
+      {waitingForYubiKeyTouch && <div className="yubikey-touch-overlay" role="status" aria-live="assertive" aria-atomic="true">
+        <div className="yubikey-touch-card"><Fingerprint size={44} aria-hidden="true" /><b>Touch your YubiKey now</b><span>Touch the key when it flashes to continue. You may be asked more than once.</span></div>
+      </div>}
     </div>
   )
 }
@@ -388,13 +402,23 @@ function asArrayBuffer(bytes: Uint8Array) {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
 }
 
-function createYubiKeyChallengeResponse(slot: '1' | '2', onUsed?: () => void) {
+function createYubiKeyChallengeResponse(
+  slot: '1' | '2',
+  onUsed?: () => void,
+  onYubiKeyTouchStateChange?: (waiting: boolean) => void,
+) {
   return async (challenge: ArrayBuffer) => {
-    if (!window.vaultBridge) throw new Error('Open the desktop app to use a YubiKey.')
-    const result = await window.vaultBridge.yubiKeyChallenge(toHex(new Uint8Array(challenge)), slot)
-    if (!result.ok) throw new Error(result.error)
-    onUsed?.()
-    return asArrayBuffer(fromHex(result.response))
+    const bridge = window.vaultBridge
+    if (!bridge) throw new Error('Open the desktop app to use a YubiKey.')
+    onYubiKeyTouchStateChange?.(true)
+    try {
+      const result = await bridge.yubiKeyChallenge(toHex(new Uint8Array(challenge)), slot)
+      if (!result.ok) throw new Error(result.error)
+      onUsed?.()
+      return asArrayBuffer(fromHex(result.response))
+    } finally {
+      onYubiKeyTouchStateChange?.(false)
+    }
   }
 }
 
@@ -499,6 +523,7 @@ function App() {
   const [createVaultOpen, setCreateVaultOpen] = useState(false)
   const [vaultSecurityOpen, setVaultSecurityOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [waitingForYubiKeyTouch, setWaitingForYubiKeyTouch] = useState(false)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [activeGroup, setActiveGroup] = useState('All entries')
@@ -662,7 +687,7 @@ function App() {
 
       let yubikeyWasUsed = false
       const challengeResponse = useYubiKey || quickUnlockMode
-        ? createYubiKeyChallengeResponse(slot, () => { yubikeyWasUsed = true })
+        ? createYubiKeyChallengeResponse(slot, () => { yubikeyWasUsed = true }, setWaitingForYubiKeyTouch)
         : undefined
       const credentials = new KdbxCredentials(
         passwordToUse ? ProtectedValue.fromString(passwordToUse) : null,
@@ -734,7 +759,9 @@ function App() {
       const credentials = new KdbxCredentials(
         ProtectedValue.fromString(request.password),
         nextKeyFileData,
-        request.useYubiKey ? createYubiKeyChallengeResponse(request.slot) : undefined,
+        request.useYubiKey
+          ? createYubiKeyChallengeResponse(request.slot, undefined, setWaitingForYubiKeyTouch)
+          : undefined,
       )
       const created = Kdbx.create(credentials, request.name.trim())
       created.setKdf(Consts.KdfId.Argon2id)
@@ -778,7 +805,10 @@ function App() {
     }
   }
 
-  async function changeVaultCredentials(request: CredentialChangeRequest): Promise<CredentialChangeResult> {
+  async function changeVaultCredentials(
+    request: CredentialChangeRequest,
+    onYubiKeyTouchStateChange: (waiting: boolean) => void,
+  ): Promise<CredentialChangeResult> {
     if (!database || !file || !window.vaultBridge) {
       return { ok: false, error: 'Open this vault in the desktop app before changing its credentials.' }
     }
@@ -788,7 +818,7 @@ function App() {
         vaultProtection.hasMasterPassword ? ProtectedValue.fromString(request.currentPassword) : null,
         keyFileData,
         vaultProtection.usesYubiKey
-          ? createYubiKeyChallengeResponse(vaultProtection.slot)
+          ? createYubiKeyChallengeResponse(vaultProtection.slot, undefined, onYubiKeyTouchStateChange)
           : undefined,
       )
       const verified = await Kdbx.load(await file.arrayBuffer(), currentCredentials)
@@ -808,7 +838,9 @@ function App() {
       verified.credentials = new KdbxCredentials(
         nextPassword ? ProtectedValue.fromString(nextPassword) : null,
         nextKeyFileData,
-        request.useYubiKey ? createYubiKeyChallengeResponse(request.slot) : undefined,
+        request.useYubiKey
+          ? createYubiKeyChallengeResponse(request.slot, undefined, onYubiKeyTouchStateChange)
+          : undefined,
       )
       const serialized = new Uint8Array(await verified.save())
       const result = await window.vaultBridge.saveVaultCredentials(serialized, request.slot)
@@ -1059,6 +1091,10 @@ function App() {
                 <button type="button" className={slot === '1' ? 'selected' : ''} onClick={() => void selectYubiKeySlot('1')}>1 · Short press</button>
                 <button type="button" className={slot === '2' ? 'selected' : ''} onClick={() => void selectYubiKeySlot('2')}>2 · Long press</button>
               </div></div>}
+              {(useYubiKey || quickUnlockMode) && !waitingForYubiKeyTouch && <div className="yubikey-operation-note">
+                <Fingerprint size={17} aria-hidden="true" />
+                <span><b>Touch your YubiKey when prompted</b><small>It may flash during unlock; touch it to continue.</small></span>
+              </div>}
               {quickUnlockMode && <p className="quick-unlock-note">YubiKey challenge-response is still required.</p>}
               {error && <p className="form-error" role="alert">{error}</p>}
               <button className="unlock-button" type="submit" disabled={!file || (!masterPassword && !keyFile && !useYubiKey) || busy}>
@@ -1073,7 +1109,10 @@ function App() {
         </section>
         <footer className="page-footer"><span>Latch · Local password vault</span><span>NO TELEMETRY <i /> NO CLOUD</span></footer>
         {settingsOpen && <SettingsDialog preferences={preferences} onClose={() => setSettingsOpen(false)} onSave={savePreferences} />}
-        {createVaultOpen && <CreateVaultDialog slot={slot} onClose={() => setCreateVaultOpen(false)} onCreate={createVault} />}
+        {createVaultOpen && <CreateVaultDialog slot={slot} waitingForYubiKeyTouch={waitingForYubiKeyTouch} onClose={() => setCreateVaultOpen(false)} onCreate={createVault} />}
+        {waitingForYubiKeyTouch && (useYubiKey || quickUnlockMode) && <div className="yubikey-touch-overlay" role="status" aria-live="assertive" aria-atomic="true">
+          <div className="yubikey-touch-card"><Fingerprint size={44} aria-hidden="true" /><b>Touch your YubiKey now</b><span>Touch the key when it flashes to continue.</span></div>
+        </div>}
       </main>
     )
   }
