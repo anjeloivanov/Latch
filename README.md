@@ -15,7 +15,7 @@ npm run dev
 
 ## YubiKey
 
-Install the YubiKey Manager CLI (`ykman.exe`), not only Yubico Authenticator. Latch checks the standard Windows CLI install folders and then falls back to `PATH`. If Latch reports that `ykman.exe` is missing, install the CLI or add its folder to `PATH`, then restart Latch. It uses the documented `ykman otp calculate` operation for OTP slot 1 or 2. Select the same HMAC-SHA1 challenge-response slot configured for the KDBX vault.
+Install the YubiKey Manager CLI (`ykman.exe`), not only Yubico Authenticator. Latch checks the standard Windows CLI install folders, per-user Python `Scripts` folders, and then falls back to `PATH`. If Latch reports that `ykman.exe` is missing, install the CLI or add its folder to `PATH`, then restart Latch. It uses the documented `ykman otp calculate` operation for OTP slot 1 or 2. Select the same HMAC-SHA1 challenge-response slot configured for the KDBX vault.
 
 Do not configure a new slot on a key that already protects a vault: programming a slot can replace its existing OTP configuration. Latch does not provision or modify YubiKeys.
 

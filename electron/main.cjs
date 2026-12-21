@@ -9,6 +9,35 @@ const execFileAsync = promisify(execFile)
 const isDevelopment = process.argv.includes('--dev')
 let clipboardClearTimer = null
 
+async function findPythonYkmanExecutables() {
+  const searchRoots = [
+    process.env.APPDATA && path.join(process.env.APPDATA, 'Python'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Python'),
+    process.env.ProgramW6432,
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+  ].filter(Boolean)
+  const executables = []
+
+  for (const root of searchRoots) {
+    let entries
+    try {
+      entries = await fs.readdir(root, { withFileTypes: true })
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') continue
+      throw error
+    }
+
+    for (const entry of entries) {
+      if (entry.isDirectory() && /^Python\d+$/i.test(entry.name)) {
+        executables.push(path.join(root, entry.name, 'Scripts', 'ykman.exe'))
+      }
+    }
+  }
+
+  return executables
+}
+
 function fingerprint(data) {
   return createHash('sha256').update(data).digest('hex')
 }
@@ -197,6 +226,7 @@ ipcMain.handle('yubikey:challenge', async (event, challengeHex, slot) => {
           path.join(root, 'Yubico', 'YubiKey Manager CLI', 'ykman.exe'),
           path.join(root, 'Yubico', 'YubiKey Manager', 'ykman.exe'),
         ])),
+        ...await findPythonYkmanExecutables(),
         'ykman.exe',
       ]
     : ['ykman']
