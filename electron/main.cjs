@@ -1,6 +1,6 @@
-const { app, BrowserWindow, clipboard, ipcMain, safeStorage } = require('electron')
+const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage } = require('electron')
 const { execFile } = require('node:child_process')
-const { createHash, timingSafeEqual } = require('node:crypto')
+const { createHash, randomUUID, timingSafeEqual } = require('node:crypto')
 const fs = require('node:fs/promises')
 const { promisify } = require('node:util')
 const path = require('node:path')
@@ -42,13 +42,11 @@ ipcMain.handle('clipboard:copy', async (event, text, clearAfterSeconds) => {
 const defaultPreferences = {
   credentialClipboardSeconds: 15,
   totpClipboardSeconds: 15,
-  autoLockMinutes: 5,
   quickUnlockEnabled: false,
   yubiKeySlot: '1',
 }
 
 const allowedClipboardIntervals = new Set([0, 5, 10, 15, 30, 60])
-const allowedAutoLockIntervals = new Set([0, 1, 5, 10, 15, 30, 60])
 
 function preferencesPath() {
   return path.join(app.getPath('userData'), 'preferences.json')
@@ -68,9 +66,6 @@ async function readPreferences() {
       credentialClipboardSeconds: allowedClipboardIntervals.has(stored.credentialClipboardSeconds)
         ? stored.credentialClipboardSeconds
         : defaultPreferences.credentialClipboardSeconds,
-      autoLockMinutes: allowedAutoLockIntervals.has(stored.autoLockMinutes)
-        ? stored.autoLockMinutes
-        : defaultPreferences.autoLockMinutes,
       quickUnlockEnabled: stored.quickUnlockEnabled === true,
       yubiKeySlot: stored.yubiKeySlot === '2' ? '2' : '1',
     }
@@ -137,6 +132,23 @@ async function rememberVaultPath(filePath) {
   const settingsPath = path.join(app.getPath('userData'), 'last-vault.json')
   await fs.writeFile(settingsPath, JSON.stringify({ path: filePath, fingerprint: fingerprint(contents) }), { mode: 0o600 })
   return path.basename(filePath)
+}
+
+async function writeAtomically(filePath, data) {
+  const temporaryPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.latch-${process.pid}-${randomUUID()}.tmp`)
+  let temporaryFile
+  try {
+    temporaryFile = await fs.open(temporaryPath, 'wx', 0o600)
+    await temporaryFile.writeFile(data)
+    await temporaryFile.sync()
+    await temporaryFile.close()
+    temporaryFile = null
+    await fs.rename(temporaryPath, filePath)
+  } catch (error) {
+    if (temporaryFile) await temporaryFile.close().catch(() => {})
+    await fs.rm(temporaryPath, { force: true }).catch(() => {})
+    throw error
+  }
 }
 
 function createWindow() {
@@ -239,9 +251,6 @@ ipcMain.handle('settings:save', async (event, requested) => {
     credentialClipboardSeconds: allowedClipboardIntervals.has(requested?.credentialClipboardSeconds)
       ? requested.credentialClipboardSeconds
       : defaultPreferences.credentialClipboardSeconds,
-    autoLockMinutes: allowedAutoLockIntervals.has(requested?.autoLockMinutes)
-      ? requested.autoLockMinutes
-      : defaultPreferences.autoLockMinutes,
     quickUnlockEnabled: requested?.quickUnlockEnabled === true,
     yubiKeySlot: requested?.yubiKeySlot === '2' ? '2' : '1',
   }
@@ -330,6 +339,76 @@ ipcMain.handle('vault:open-last', async (event) => {
   }
 })
 
+ipcMain.handle('vault:create', async (event, name, serializedVault, slot) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted application context.')
+  if (typeof name !== 'string' || !name.trim()) return { ok: false, error: 'Enter a database name.' }
+  if (!(serializedVault instanceof Uint8Array) || serializedVault.byteLength === 0) {
+    return { ok: false, error: 'The new database data is invalid.' }
+  }
+  if (slot !== '1' && slot !== '2') return { ok: false, error: 'Invalid YubiKey slot.' }
+
+  const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+    title: 'Create KeePass database',
+    defaultPath: `${path.basename(name.trim())}.kdbx`,
+    buttonLabel: 'Create database',
+    filters: [{ name: 'KeePass database', extensions: ['kdbx'] }],
+  })
+  if (result.canceled || !result.filePath) return { ok: false, cancelled: true }
+  const filePath = path.extname(result.filePath) ? result.filePath : `${result.filePath}.kdbx`
+  if (path.extname(filePath).toLowerCase() !== '.kdbx') {
+    return { ok: false, error: 'Save the database with a .kdbx extension.' }
+  }
+
+  try {
+    await writeAtomically(filePath, Buffer.from(serializedVault))
+  } catch {
+    return { ok: false, error: 'The database could not be created at the selected location.' }
+  }
+  const warnings = []
+  try {
+    await fs.rm(quickUnlockPath(), { force: true })
+  } catch {
+    warnings.push('The saved quick-unlock credential could not be cleared.')
+  }
+  try {
+    const preferences = await readPreferences()
+    await fs.writeFile(
+      preferencesPath(),
+      JSON.stringify({ ...preferences, quickUnlockEnabled: false, yubiKeySlot: slot }),
+      { mode: 0o600 },
+    )
+  } catch {
+    warnings.push('Latch could not update the remembered YubiKey slot.')
+  }
+  try {
+    return { ok: true, name: await rememberVaultPath(filePath), warning: warnings.join(' ') || undefined }
+  } catch {
+    warnings.push('The database was created, but Latch could not remember its location.')
+    return { ok: true, name: path.basename(filePath), warning: warnings.join(' ') }
+  }
+})
+
+ipcMain.handle('key-file:save', async (event, keyFileData) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted application context.')
+  if (!(keyFileData instanceof Uint8Array) || keyFileData.byteLength === 0 || keyFileData.byteLength > 1024 * 1024) {
+    return { ok: false, error: 'The key file data is invalid.' }
+  }
+
+  const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+    title: 'Save key file',
+    defaultPath: 'Latch.key',
+    buttonLabel: 'Save key file',
+    filters: [{ name: 'KeePass key file', extensions: ['key', 'keyx'] }],
+  })
+  if (result.canceled || !result.filePath) return { ok: false, cancelled: true }
+  try {
+    await writeAtomically(result.filePath, Buffer.from(keyFileData))
+    return { ok: true, name: path.basename(result.filePath) }
+  } catch {
+    return { ok: false, error: 'The key file could not be saved at the selected location.' }
+  }
+})
+
 ipcMain.handle('vault:save-last', async (event, serializedVault) => {
   if (!isTrustedSender(event)) throw new Error('Untrusted application context.')
   if (!(serializedVault instanceof Uint8Array) || serializedVault.byteLength === 0) {
@@ -371,6 +450,68 @@ ipcMain.handle('vault:save-last', async (event, serializedVault) => {
     if (temporaryFile) await temporaryFile.close().catch(() => {})
     await fs.rm(temporaryPath, { force: true }).catch(() => {})
     return { ok: false, error: 'The vault could not be saved. The original file was left unchanged.' }
+  }
+})
+
+ipcMain.handle('vault:save-credentials', async (event, serializedVault, slot) => {
+  if (!isTrustedSender(event)) throw new Error('Untrusted application context.')
+  if (!(serializedVault instanceof Uint8Array) || serializedVault.byteLength === 0) {
+    return { ok: false, error: 'The updated database data is invalid.' }
+  }
+  if (slot !== '1' && slot !== '2') return { ok: false, error: 'Invalid YubiKey slot.' }
+
+  const saved = await getRememberedVaultRecord()
+  if (!saved) return { ok: false, error: 'No database file location is available for saving.' }
+
+  const filePath = saved.path
+  let backupPath = ''
+  let backupName = ''
+  try {
+    const original = await fs.readFile(filePath)
+    if (saved.fingerprint && fingerprint(original) !== saved.fingerprint) {
+      return { ok: false, error: 'This database changed on disk after it was opened. Reopen it before changing credentials.' }
+    }
+
+    const parsedPath = path.parse(filePath)
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+    backupPath = path.join(parsedPath.dir, `${parsedPath.name}.backup-${timestamp}-${randomUUID()}${parsedPath.ext}`)
+    await fs.copyFile(filePath, backupPath)
+    backupName = path.basename(backupPath)
+    await writeAtomically(filePath, Buffer.from(serializedVault))
+
+    const warnings = []
+    try {
+      await fs.rm(quickUnlockPath(), { force: true })
+    } catch {
+      warnings.push('Quick unlock could not be cleared.')
+    }
+    try {
+      const preferences = await readPreferences()
+      await fs.writeFile(
+        preferencesPath(),
+        JSON.stringify({ ...preferences, quickUnlockEnabled: false, yubiKeySlot: slot }),
+        { mode: 0o600 },
+      )
+    } catch {
+      warnings.push('The database was updated, but quick unlock and the remembered YubiKey slot could not be updated in Settings.')
+    }
+    try {
+      await fs.writeFile(
+        path.join(app.getPath('userData'), 'last-vault.json'),
+        JSON.stringify({ path: filePath, fingerprint: fingerprint(serializedVault) }),
+        { mode: 0o600 },
+      )
+    } catch {
+      warnings.push('The database was updated, but Latch could not refresh its remembered fingerprint.')
+    }
+    return { ok: true, backupName, warning: warnings.join(' ') || undefined }
+  } catch {
+    return {
+      ok: false,
+      error: backupName
+        ? `Could not update database credentials. A backup was created at ${backupName}.`
+        : 'Could not create a backup, so database credentials were not changed.',
+    }
   }
 })
 

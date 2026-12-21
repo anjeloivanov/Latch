@@ -3,7 +3,6 @@ export {}
 type VaultSettings = {
   credentialClipboardSeconds: number
   totpClipboardSeconds: number
-  autoLockMinutes: number
   quickUnlockEnabled: boolean
   quickUnlockAvailable: boolean
   yubiKeySlot: '1' | '2'
@@ -21,7 +20,19 @@ declare global {
         | { ok: true; name: string; data: Uint8Array }
         | { ok: false; error: string }
       >
+      createVault(name: string, data: Uint8Array, slot: '1' | '2'): Promise<
+        | { ok: true; name: string; warning?: string }
+        | { ok: false; cancelled?: boolean; error?: string }
+      >
+      saveKeyFile(data: Uint8Array): Promise<
+        | { ok: true; name: string }
+        | { ok: false; cancelled?: boolean; error?: string }
+      >
       saveLastVault(data: Uint8Array): Promise<{ ok: true } | { ok: false; error: string }>
+      saveVaultCredentials(data: Uint8Array, slot: '1' | '2'): Promise<
+        | { ok: true; backupName: string; warning?: string }
+        | { ok: false; error: string }
+      >
       getSettings(): Promise<VaultSettings>
       saveSettings(settings: Omit<VaultSettings, 'quickUnlockAvailable'>): Promise<
         | { ok: true; preferences: VaultSettings }

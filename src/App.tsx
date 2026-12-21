@@ -24,6 +24,13 @@ import {
 } from 'lucide-react'
 import { Consts, CryptoEngine, Kdbx, KdbxCredentials, KdbxError, ProtectedValue } from 'kdbxweb'
 import type { KdbxEntry, KdbxGroup } from 'kdbxweb'
+import {
+  describeEntropyQuality,
+  estimateEntropyBits,
+  generatePassphrase,
+  generateSecurePassword,
+  passphraseWords,
+} from './generator'
 import './vault.css'
 
 CryptoEngine.setArgon2Impl(async (password, salt, memory, iterations, length, parallelism, type, version) => {
@@ -48,16 +55,16 @@ type NewEntryDraft = { title: string; username: string; password: string; totp: 
 type AppPreferences = {
   credentialClipboardSeconds: number
   totpClipboardSeconds: number
-  autoLockMinutes: number
   quickUnlockEnabled: boolean
   quickUnlockAvailable: boolean
   yubiKeySlot: '1' | '2'
 }
 
+const autoLockTimeoutMs = 10 * 60_000
+
 const defaultPreferences: AppPreferences = {
   credentialClipboardSeconds: 15,
   totpClipboardSeconds: 15,
-  autoLockMinutes: 5,
   quickUnlockEnabled: false,
   quickUnlockAvailable: false,
   yubiKeySlot: '1',
@@ -75,19 +82,6 @@ const characterSets = {
   uppercase: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
   numbers: '0123456789',
   symbols: '!@#$%^&*()-_=+[]{};:,.<>?',
-}
-
-function randomBelow(limit: number) {
-  const cutoff = Math.floor(256 / limit) * limit
-  const byte = new Uint8Array(1)
-  do {
-    crypto.getRandomValues(byte)
-  } while (byte[0] >= cutoff)
-  return byte[0] % limit
-}
-
-function generateSecurePassword(length: number, alphabet: string) {
-  return Array.from({ length }, () => alphabet[randomBelow(alphabet.length)]).join('')
 }
 
 function createEmptyDraft(): NewEntryDraft {
@@ -131,11 +125,6 @@ function SettingsDialog({
               <option value={0}>Never</option><option value={5}>5 seconds</option><option value={10}>10 seconds</option><option value={15}>15 seconds</option><option value={30}>30 seconds</option><option value={60}>60 seconds</option>
             </select>
           </label>
-          <label className="settings-field">Lock vault after inactivity
-            <select value={draft.autoLockMinutes} onChange={(event) => setDraft((current) => ({ ...current, autoLockMinutes: Number(event.target.value) }))}>
-              <option value={0}>Never</option><option value={1}>1 minute</option><option value={5}>5 minutes</option><option value={10}>10 minutes</option><option value={15}>15 minutes</option><option value={30}>30 minutes</option><option value={60}>60 minutes</option>
-            </select>
-          </label>
           <label className="settings-field">Remember YubiKey OTP slot
             <span className="segmented-control settings-slot" role="group" aria-label="Remembered YubiKey slot">
               <button type="button" className={draft.yubiKeySlot === '1' ? 'selected' : ''} onClick={() => setDraft((current) => ({ ...current, yubiKeySlot: '1' }))}>Slot 1</button>
@@ -146,6 +135,236 @@ function SettingsDialog({
           {draft.quickUnlockEnabled && !preferences.quickUnlockAvailable && <p className="settings-note">Unlock a YubiKey-protected vault with the full master password to set up quick unlock.</p>}
           {error && <p className="form-error" role="alert">{error}</p>}
           <footer className="entry-dialog-actions"><button className="cancel-button" type="button" onClick={onClose} disabled={saving}>Cancel</button><button className="save-entry-button" type="submit" disabled={saving}>{saving ? <span className="spinner" /> : <Save size={16} />}{saving ? 'Saving' : 'Save settings'}</button></footer>
+        </form>
+      </section>
+    </div>
+  )
+}
+
+type CreateVaultRequest = {
+  name: string
+  password: string
+  keyFile: File | null
+  generateKeyFile: boolean
+  useYubiKey: boolean
+  slot: '1' | '2'
+}
+
+type VaultDialogResult =
+  | { ok: true; name?: string; warning?: string }
+  | { ok: false; cancelled?: boolean; error?: string }
+
+function CreateVaultDialog({
+  slot: initialSlot,
+  onClose,
+  onCreate,
+}: {
+  slot: '1' | '2'
+  onClose: () => void
+  onCreate: (request: CreateVaultRequest) => Promise<VaultDialogResult>
+}) {
+  const [name, setName] = useState('My Vault')
+  const [password, setPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [keyFileMode, setKeyFileMode] = useState<'none' | 'existing' | 'generate'>('none')
+  const [keyFile, setKeyFile] = useState<File | null>(null)
+  const [useYubiKey, setUseYubiKey] = useState(false)
+  const [selectedSlot, setSelectedSlot] = useState<'1' | '2'>(initialSlot)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!password) {
+      setError('A master password is required for a new database.')
+      return
+    }
+    if (password !== confirmation) {
+      setError('The master password confirmation does not match.')
+      return
+    }
+    if (keyFileMode === 'existing' && !keyFile) {
+      setError('Choose an existing key file or select Generate a new key file.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    const result = await onCreate({
+      name,
+      password,
+      keyFile: keyFileMode === 'existing' ? keyFile : null,
+      generateKeyFile: keyFileMode === 'generate',
+      useYubiKey,
+      slot: selectedSlot,
+    })
+    if (!result.ok && !result.cancelled) setError(result.error ?? 'Could not create the database.')
+    setBusy(false)
+  }
+
+  return (
+    <div className="entry-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose() }}>
+      <section className="entry-dialog" role="dialog" aria-modal="true" aria-labelledby="create-vault-title">
+        <header className="entry-dialog-header"><div><p className="eyebrow">NEW DATABASE</p><h2 id="create-vault-title">Create a vault</h2></div><button className="icon-button" type="button" onClick={onClose} disabled={busy} aria-label="Close dialog" title="Close dialog"><X size={18} /></button></header>
+        <form className="entry-form" onSubmit={(event) => void submit(event)}>
+          <label className="dialog-field">Database name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} required /></label>
+          <label className="dialog-field">Master password<input type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+          <label className="dialog-field">Confirm master password<input type="password" autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required /></label>
+          <label className="dialog-field">Key file
+            <select value={keyFileMode} onChange={(event) => setKeyFileMode(event.target.value as typeof keyFileMode)}>
+              <option value="none">No key file</option><option value="existing">Use an existing key file</option><option value="generate">Generate and save a new key file</option>
+            </select>
+          </label>
+          {keyFileMode === 'existing' &&           <label className="dialog-field">Choose key file<input type="file" accept=".key,.keyx,application/octet-stream" onChange={(event) => setKeyFile(event.target.files?.[0] ?? null)} /></label>}
+          <label className="quick-unlock-setting"><input type="checkbox" checked={useYubiKey} onChange={(event) => setUseYubiKey(event.target.checked)} /><span><b>Require YubiKey challenge-response</b><small>Uses an already-configured OTP slot; Latch does not program the key. YubiKey Manager CLI must be installed.</small></span></label>
+          {useYubiKey && <label className="dialog-field">YubiKey OTP slot
+            <span className="segmented-control settings-slot" role="group" aria-label="YubiKey OTP slot">
+              <button type="button" className={selectedSlot === '1' ? 'selected' : ''} onClick={() => setSelectedSlot('1')}>Slot 1</button>
+              <button type="button" className={selectedSlot === '2' ? 'selected' : ''} onClick={() => setSelectedSlot('2')}>Slot 2</button>
+            </span>
+          </label>}
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <footer className="entry-dialog-actions"><button className="cancel-button" type="button" onClick={onClose} disabled={busy}>Cancel</button><button className="save-entry-button" type="submit" disabled={busy}>{busy ? <span className="spinner" /> : <Save size={16} />}{busy ? 'Creating database' : 'Create database'}</button></footer>
+        </form>
+      </section>
+    </div>
+  )
+}
+
+type CredentialChangeRequest = {
+  currentPassword: string
+  newPassword: string
+  removePassword: boolean
+  replacementKeyFile: File | null
+  removeKeyFile: boolean
+  useYubiKey: boolean
+  slot: '1' | '2'
+}
+
+type CredentialChangeResult =
+  | { ok: true; backupName: string; warning?: string }
+  | { ok: false; error: string }
+
+function VaultSecurityDialog({
+  protection,
+  keyFileName,
+  onClose,
+  onSave,
+}: {
+  protection: { hasMasterPassword: boolean; hasKeyFile: boolean; usesYubiKey: boolean; slot: '1' | '2' }
+  keyFileName: string
+  onClose: () => void
+  onSave: (request: CredentialChangeRequest) => Promise<CredentialChangeResult>
+}) {
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [removePassword, setRemovePassword] = useState(false)
+  const [replacementKeyFile, setReplacementKeyFile] = useState<File | null>(null)
+  const [removeKeyFile, setRemoveKeyFile] = useState(false)
+  const [useYubiKey, setUseYubiKey] = useState(protection.usesYubiKey)
+  const [slot, setSlot] = useState<'1' | '2'>(protection.slot)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+
+  async function generateKeyFile() {
+    if (!window.vaultBridge) {
+      setError('Key files can only be saved from the desktop app.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const data = await KdbxCredentials.createRandomKeyFile()
+      const result = await window.vaultBridge.saveKeyFile(data)
+      if (!result.ok) {
+        if (!result.cancelled) setError(result.error ?? 'Could not save the key file.')
+        return
+      }
+      setReplacementKeyFile(new File([asArrayBuffer(data)], result.name, { type: 'application/octet-stream' }))
+      setRemoveKeyFile(false)
+    } catch (generationError) {
+      setError(generationError instanceof Error ? generationError.message : 'Could not generate a key file.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (protection.hasMasterPassword && !currentPassword) {
+      setError('Enter the current master password to verify this change.')
+      return
+    }
+    if (removePassword && newPassword) {
+      setError('Clear the new password field or uncheck Remove master password.')
+      return
+    }
+    if (newPassword && newPassword !== confirmation) {
+      setError('The new master password confirmation does not match.')
+      return
+    }
+    if (removeKeyFile && replacementKeyFile) {
+      setError('Choose a replacement key file or remove the current key file, not both.')
+      return
+    }
+    const willHaveMasterPassword = !removePassword && Boolean(newPassword || protection.hasMasterPassword)
+    const willHaveKeyFile = Boolean(replacementKeyFile || (protection.hasKeyFile && !removeKeyFile))
+    if (!willHaveMasterPassword && !willHaveKeyFile && !useYubiKey) {
+      setError('The database must keep at least one protection factor.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    const result = await onSave({
+      currentPassword,
+      newPassword,
+      removePassword,
+      replacementKeyFile,
+      removeKeyFile,
+      useYubiKey,
+      slot,
+    })
+    if (result.ok) {
+      setSuccess(`Credentials updated. Backup created: ${result.backupName}${result.warning ? ` ${result.warning}` : ''}`)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmation('')
+    } else {
+      setError(result.error)
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div className="entry-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose() }}>
+      <section className="entry-dialog" role="dialog" aria-modal="true" aria-labelledby="vault-security-title">
+        <header className="entry-dialog-header"><div><p className="eyebrow">DATABASE SECURITY</p><h2 id="vault-security-title">Password and key factors</h2></div><button className="icon-button" type="button" onClick={onClose} disabled={busy} aria-label="Close dialog" title="Close dialog"><X size={18} /></button></header>
+        <form className="entry-form" onSubmit={(event) => void submit(event)}>
+          {protection.hasMasterPassword
+            ? <label className="dialog-field">Current master password<input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /></label>
+            : <p className="settings-note">This database does not currently use a master password.</p>}
+          <label className="dialog-field">New master password<input type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} disabled={removePassword} placeholder="Leave blank to keep the current password" /></label>
+          {newPassword && <label className="dialog-field">Confirm new master password<input type="password" autoComplete="new-password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></label>}
+          {protection.hasMasterPassword && <label className="quick-unlock-setting"><input type="checkbox" checked={removePassword} onChange={(event) => setRemovePassword(event.target.checked)} /><span><b>Remove master password</b><small>Requires another factor to remain enabled.</small></span></label>}
+          <div className="credential-keyfile"><b>Key file</b><small>{protection.hasKeyFile && !removeKeyFile ? `Current key file: ${replacementKeyFile?.name ?? keyFileName}` : 'No key file will be used unless you select or generate one.'}</small>
+            <label className="dialog-field">Add or replace with an existing key file<input type="file" accept=".key,.keyx,application/octet-stream" onChange={(event) => { setReplacementKeyFile(event.target.files?.[0] ?? null); setRemoveKeyFile(false) }} /></label>
+            <button className="cancel-button" type="button" onClick={() => void generateKeyFile()} disabled={busy}><FileKey size={14} /> Generate and save a key file</button>
+            {protection.hasKeyFile && <label className="quick-unlock-setting"><input type="checkbox" checked={removeKeyFile} onChange={(event) => { setRemoveKeyFile(event.target.checked); if (event.target.checked) setReplacementKeyFile(null) }} /><span><b>Remove current key file</b></span></label>}
+          </div>
+          <label className="quick-unlock-setting"><input type="checkbox" checked={useYubiKey} onChange={(event) => setUseYubiKey(event.target.checked)} /><span><b>Require YubiKey challenge-response</b><small>Uses an already-configured OTP slot. Latch will not reprogram the YubiKey.</small></span></label>
+          {useYubiKey && <label className="dialog-field">YubiKey OTP slot
+            <span className="segmented-control settings-slot" role="group" aria-label="YubiKey OTP slot">
+              <button type="button" className={slot === '1' ? 'selected' : ''} onClick={() => setSlot('1')}>Slot 1</button>
+              <button type="button" className={slot === '2' ? 'selected' : ''} onClick={() => setSlot('2')}>Slot 2</button>
+            </span>
+          </label>}
+          <p className="settings-note">Saving first creates a timestamped backup beside the database. Keep key files separate from the vault file.</p>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          {success && <p className="settings-note" role="status">{success}</p>}
+          <footer className="entry-dialog-actions"><button className="cancel-button" type="button" onClick={onClose} disabled={busy}>{success ? 'Done' : 'Cancel'}</button>{!success && <button className="save-entry-button" type="submit" disabled={busy}>{busy ? <span className="spinner" /> : <Save size={16} />}{busy ? 'Updating credentials' : 'Save credential changes'}</button>}</footer>
         </form>
       </section>
     </div>
@@ -163,6 +382,20 @@ function toHex(bytes: Uint8Array) {
 
 function fromHex(hex: string) {
   return Uint8Array.from(hex.match(/.{2}/g) ?? [], (byte) => Number.parseInt(byte, 16))
+}
+
+function asArrayBuffer(bytes: Uint8Array) {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+}
+
+function createYubiKeyChallengeResponse(slot: '1' | '2', onUsed?: () => void) {
+  return async (challenge: ArrayBuffer) => {
+    if (!window.vaultBridge) throw new Error('Open the desktop app to use a YubiKey.')
+    const result = await window.vaultBridge.yubiKeyChallenge(toHex(new Uint8Array(challenge)), slot)
+    if (!result.ok) throw new Error(result.error)
+    onUsed?.()
+    return asArrayBuffer(fromHex(result.response))
+  }
 }
 
 function createTotp(entry: KdbxEntry, otpAuth: typeof import('otpauth')) {
@@ -248,17 +481,23 @@ function unlockErrorMessage(error: unknown) {
 
 function App() {
   const [file, setFile] = useState<File | null>(null)
+  const [keyFile, setKeyFile] = useState<File | null>(null)
+  const [keyFileData, setKeyFileData] = useState<Uint8Array | null>(null)
   const [recentVaultName, setRecentVaultName] = useState('')
   const [database, setDatabase] = useState<Kdbx | null>(null)
+  const [vaultProtection, setVaultProtection] = useState({ hasMasterPassword: true, hasKeyFile: false, usesYubiKey: false, slot: '1' as '1' | '2' })
   const [entries, setEntries] = useState<VaultEntry[]>([])
   const [vaultName, setVaultName] = useState('')
   const [masterPassword, setMasterPassword] = useState('')
   const [useYubiKey, setUseYubiKey] = useState(true)
+  const [vaultNotice, setVaultNotice] = useState('')
   const [slot, setSlot] = useState<'1' | '2'>('1')
   const [preferences, setPreferences] = useState(defaultPreferences)
   const [quickUnlockAvailable, setQuickUnlockAvailable] = useState(false)
   const [quickUnlockMode, setQuickUnlockMode] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [createVaultOpen, setCreateVaultOpen] = useState(false)
+  const [vaultSecurityOpen, setVaultSecurityOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
@@ -275,9 +514,12 @@ function App() {
   const [savingEntry, setSavingEntry] = useState(false)
   const [showNewPassword, setShowNewPassword] = useState(false)
   const [generatorOpen, setGeneratorOpen] = useState(false)
+  const [generatorMode, setGeneratorMode] = useState<'password' | 'passphrase'>('password')
   const [passwordLength, setPasswordLength] = useState(24)
+  const [passphraseWordCount, setPassphraseWordCount] = useState(12)
   const [characterOptions, setCharacterOptions] = useState({ lowercase: true, uppercase: true, numbers: true, symbols: true })
   const [generatedEntropyBits, setGeneratedEntropyBits] = useState<number | null>(null)
+  const [generatedSecretKind, setGeneratedSecretKind] = useState<'password' | 'passphrase'>('password')
   const [totpState, setTotpState] = useState<{ entryId: string; value: OTPAuthTypes.TOTP | null }>({ entryId: '', value: null })
   const otpClipboardTimer = useRef<number | null>(null)
   const credentialClipboardTimer = useRef<number | null>(null)
@@ -308,7 +550,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!database || preferences.autoLockMinutes === 0) return
+    if (!database) return
     let timeout = 0
     const lockForInactivity = () => {
       setDatabase(null)
@@ -323,7 +565,7 @@ function App() {
     }
     const resetTimer = () => {
       window.clearTimeout(timeout)
-      timeout = window.setTimeout(lockForInactivity, preferences.autoLockMinutes * 60_000)
+      timeout = window.setTimeout(lockForInactivity, autoLockTimeoutMs)
     }
     const activityEvents: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'wheel', 'touchstart']
     activityEvents.forEach((name) => window.addEventListener(name, resetTimer, { passive: true }))
@@ -332,7 +574,7 @@ function App() {
       window.clearTimeout(timeout)
       activityEvents.forEach((name) => window.removeEventListener(name, resetTimer))
     }
-  }, [database, preferences.autoLockMinutes, quickUnlockAvailable])
+  }, [database, quickUnlockAvailable])
 
   useEffect(() => () => {
     if (otpClipboardTimer.current !== null) window.clearTimeout(otpClipboardTimer.current)
@@ -356,6 +598,13 @@ function App() {
     .filter(([setName, enabled]) => enabled && setName in characterSets)
     .map(([setName]) => characterSets[setName as keyof typeof characterSets])
     .join('')
+  const selectedCharacterSets = Object.entries(characterOptions)
+    .filter(([, enabled]) => enabled)
+    .map(([setName]) => setName)
+  const estimatedEntropyBits = generatorMode === 'password'
+    ? estimateEntropyBits(passwordLength, passwordAlphabet.length)
+    : estimateEntropyBits(passphraseWordCount, passphraseWords.length)
+  const entropyQuality = describeEntropyQuality(estimatedEntropyBits)
 
   const visibleEntries = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase()
@@ -390,16 +639,19 @@ function App() {
     }
     const data = new Uint8Array(result.data).buffer as ArrayBuffer
     setFile(new File([data], result.name, { type: 'application/octet-stream' }))
+    setKeyFile(null)
+    setKeyFileData(null)
     setError('')
   }
 
   async function unlockVault(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!file || !masterPassword) return
+    if (!file || (!masterPassword && !keyFile && !useYubiKey)) return
 
     setBusy(true)
     setError('')
     try {
+      const currentKeyFile = keyFile ? new Uint8Array(await keyFile.arrayBuffer()) : null
       let passwordToUse = masterPassword
       if (quickUnlockMode) {
         if (!window.vaultBridge) throw new Error('Quick unlock is only available in the desktop app.')
@@ -410,15 +662,13 @@ function App() {
 
       let yubikeyWasUsed = false
       const challengeResponse = useYubiKey || quickUnlockMode
-        ? async (challenge: ArrayBuffer) => {
-            if (!window.vaultBridge) throw new Error('Open the desktop app to use a YubiKey.')
-            const result = await window.vaultBridge.yubiKeyChallenge(toHex(new Uint8Array(challenge)), slot)
-            if (!result.ok) throw new Error(result.error)
-            yubikeyWasUsed = true
-            return fromHex(result.response).buffer as ArrayBuffer
-          }
+        ? createYubiKeyChallengeResponse(slot, () => { yubikeyWasUsed = true })
         : undefined
-      const credentials = new KdbxCredentials(ProtectedValue.fromString(passwordToUse), null, challengeResponse)
+      const credentials = new KdbxCredentials(
+        passwordToUse ? ProtectedValue.fromString(passwordToUse) : null,
+        currentKeyFile,
+        challengeResponse,
+      )
       const opened = await Kdbx.load(await file.arrayBuffer(), credentials)
       if (quickUnlockMode && !yubikeyWasUsed) {
         throw new Error('Quick unlock requires a database protected with YubiKey challenge-response.')
@@ -441,6 +691,14 @@ function App() {
       setDatabase(opened)
       setEntries(listEntries(opened))
       setVaultName(file.name)
+      setKeyFileData(currentKeyFile)
+      setVaultProtection({
+        hasMasterPassword: Boolean(passwordToUse),
+        hasKeyFile: Boolean(currentKeyFile),
+        usesYubiKey: yubikeyWasUsed,
+        slot,
+      })
+      setUseYubiKey(yubikeyWasUsed)
       setMasterPassword('')
       setQuickUnlockMode(false)
       setShowMasterPassword(false)
@@ -451,6 +709,135 @@ function App() {
       setShowPassword(false)
     } catch (unlockError) {
       setError(unlockErrorMessage(unlockError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function createVault(request: CreateVaultRequest): Promise<VaultDialogResult> {
+    if (!window.vaultBridge) return { ok: false, error: 'Databases can only be created in the desktop app.' }
+    setBusy(true)
+    setError('')
+    try {
+      let nextKeyFile = request.keyFile
+      let nextKeyFileData = request.keyFile ? new Uint8Array(await request.keyFile.arrayBuffer()) : null
+      if (request.generateKeyFile) {
+        const generatedKeyFile = await KdbxCredentials.createRandomKeyFile()
+        const result = await window.vaultBridge.saveKeyFile(generatedKeyFile)
+        if (!result.ok) {
+          return result.cancelled ? { ok: false, cancelled: true } : { ok: false, error: result.error ?? 'Could not save the key file.' }
+        }
+        nextKeyFileData = new Uint8Array(generatedKeyFile)
+        nextKeyFile = new File([asArrayBuffer(nextKeyFileData)], result.name, { type: 'application/octet-stream' })
+      }
+
+      const credentials = new KdbxCredentials(
+        ProtectedValue.fromString(request.password),
+        nextKeyFileData,
+        request.useYubiKey ? createYubiKeyChallengeResponse(request.slot) : undefined,
+      )
+      const created = Kdbx.create(credentials, request.name.trim())
+      created.setKdf(Consts.KdfId.Argon2id)
+      created.createDefaultGroup()
+      created.createRecycleBin()
+      const serialized = new Uint8Array(await created.save())
+      const result = await window.vaultBridge.createVault(request.name.trim(), serialized, request.slot)
+      if (!result.ok) {
+        return result.cancelled ? { ok: false, cancelled: true } : { ok: false, error: result.error ?? 'Could not create the database.' }
+      }
+
+      const savedFile = new File([asArrayBuffer(serialized)], result.name, { type: 'application/octet-stream' })
+      setDatabase(created)
+      setEntries(listEntries(created))
+      setFile(savedFile)
+      setKeyFile(nextKeyFile)
+      setKeyFileData(nextKeyFileData)
+      setRecentVaultName(result.name)
+      setVaultName(result.name)
+      setUseYubiKey(request.useYubiKey)
+      setVaultProtection({
+        hasMasterPassword: true,
+        hasKeyFile: Boolean(nextKeyFileData),
+        usesYubiKey: request.useYubiKey,
+        slot: request.slot,
+      })
+      setSlot(request.slot)
+      setPreferences((current) => ({ ...current, quickUnlockEnabled: false, quickUnlockAvailable: false, yubiKeySlot: request.slot }))
+      setQuickUnlockAvailable(false)
+      setQuickUnlockMode(false)
+      setCreateVaultOpen(false)
+      setVaultNotice(result.warning ?? '')
+      setQuery('')
+      setActiveGroup('All entries')
+      setActiveEntry(null)
+      return result
+    } catch (createError) {
+      return { ok: false, error: unlockErrorMessage(createError) }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function changeVaultCredentials(request: CredentialChangeRequest): Promise<CredentialChangeResult> {
+    if (!database || !file || !window.vaultBridge) {
+      return { ok: false, error: 'Open this vault in the desktop app before changing its credentials.' }
+    }
+    setBusy(true)
+    try {
+      const currentCredentials = new KdbxCredentials(
+        vaultProtection.hasMasterPassword ? ProtectedValue.fromString(request.currentPassword) : null,
+        keyFileData,
+        vaultProtection.usesYubiKey
+          ? createYubiKeyChallengeResponse(vaultProtection.slot)
+          : undefined,
+      )
+      const verified = await Kdbx.load(await file.arrayBuffer(), currentCredentials)
+      const nextKeyFileData = request.replacementKeyFile
+        ? new Uint8Array(await request.replacementKeyFile.arrayBuffer())
+        : request.removeKeyFile
+          ? null
+          : keyFileData
+      const nextPassword = request.removePassword
+        ? null
+        : request.newPassword || (vaultProtection.hasMasterPassword ? request.currentPassword : null)
+      const hasAnyFactor = Boolean(nextPassword || nextKeyFileData || request.useYubiKey)
+      if (!hasAnyFactor) {
+        return { ok: false, error: 'Keep at least one protection factor: a master password, key file, or YubiKey.' }
+      }
+
+      verified.credentials = new KdbxCredentials(
+        nextPassword ? ProtectedValue.fromString(nextPassword) : null,
+        nextKeyFileData,
+        request.useYubiKey ? createYubiKeyChallengeResponse(request.slot) : undefined,
+      )
+      const serialized = new Uint8Array(await verified.save())
+      const result = await window.vaultBridge.saveVaultCredentials(serialized, request.slot)
+      if (!result.ok) return result
+
+      setDatabase(verified)
+      setEntries(listEntries(verified))
+      setFile(new File([asArrayBuffer(serialized)], file.name, { type: 'application/octet-stream' }))
+      setKeyFileData(nextKeyFileData)
+      setKeyFile(request.replacementKeyFile ?? (request.removeKeyFile ? null : keyFile))
+      setVaultProtection({
+        hasMasterPassword: Boolean(nextPassword),
+        hasKeyFile: Boolean(nextKeyFileData),
+        usesYubiKey: request.useYubiKey,
+        slot: request.slot,
+      })
+      setUseYubiKey(request.useYubiKey)
+      setSlot(request.slot)
+      setQuickUnlockAvailable(false)
+      setQuickUnlockMode(false)
+      setPreferences((current) => ({ ...current, quickUnlockEnabled: false, quickUnlockAvailable: false, yubiKeySlot: request.slot }))
+      setVaultNotice(`Credentials updated. Backup created: ${result.backupName}`)
+      return {
+        ok: true,
+        backupName: result.backupName,
+        warning: result.warning ?? 'Quick unlock was disabled for safety. Re-enable it in Settings after the next full-password unlock.',
+      }
+    } catch (changeError) {
+      return { ok: false, error: unlockErrorMessage(changeError) }
     } finally {
       setBusy(false)
     }
@@ -508,8 +895,7 @@ function App() {
     if (window.vaultBridge) {
       const result = await window.vaultBridge.saveSettings({
         totpClipboardSeconds: nextPreferences.totpClipboardSeconds,
-          credentialClipboardSeconds: nextPreferences.credentialClipboardSeconds,
-        autoLockMinutes: nextPreferences.autoLockMinutes,
+        credentialClipboardSeconds: nextPreferences.credentialClipboardSeconds,
         quickUnlockEnabled: nextPreferences.quickUnlockEnabled,
         yubiKeySlot: nextSlot,
       })
@@ -540,15 +926,18 @@ function App() {
     setGeneratedEntropyBits(null)
   }
 
-  function generateDraftPassword() {
-    if (!passwordAlphabet) {
+  function generateDraftSecret() {
+    if (generatorMode === 'password' && !passwordAlphabet) {
       setEntrySaveError('Select at least one character set.')
       return
     }
-    const password = generateSecurePassword(passwordLength, passwordAlphabet)
-    setNewEntryDraft((draft) => ({ ...draft, password }))
+    const secret = generatorMode === 'password'
+      ? generateSecurePassword(passwordLength, passwordAlphabet)
+      : generatePassphrase(passphraseWordCount)
+    setNewEntryDraft((draft) => ({ ...draft, password: secret }))
     setShowNewPassword(true)
-    setGeneratedEntropyBits(Math.floor(passwordLength * Math.log2(passwordAlphabet.length)))
+    setGeneratedSecretKind(generatorMode)
+    setGeneratedEntropyBits(estimatedEntropyBits)
     setEntrySaveError('')
   }
 
@@ -595,6 +984,7 @@ function App() {
       const result = await window.vaultBridge.saveLastVault(new Uint8Array(serializedVault))
       if (!result.ok) throw new Error(result.error)
 
+      setFile(new File([asArrayBuffer(new Uint8Array(serializedVault))], file?.name ?? vaultName, { type: 'application/octet-stream' }))
       setEntries(listEntries(database))
       setActiveEntry(createdEntry)
       setQuery('')
@@ -654,12 +1044,13 @@ function App() {
                 <span className="file-icon"><FileKey size={18} /></span>
                 <span className="file-copy"><b>{file?.name ?? 'Choose a .kdbx file'}</b><small>{file ? `${(file.size / 1024).toFixed(0)} KB · ready to open` : 'Browse this device'}</small></span>
                 <span className="browse-action">Browse</span>
-                <input id="vault-file" type="file" accept=".kdbx,application/octet-stream" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setError('') }} />
+                <input id="vault-file" type="file" accept=".kdbx,application/octet-stream" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setKeyFile(null); setKeyFileData(null); setError('') }} />
               </label>
+              <label className="key-file-picker"><span>Key file <small>(optional)</small></span><input type="file" onChange={(event) => { setKeyFile(event.target.files?.[0] ?? null); setError('') }} /></label>
               {recentVaultName && !file && <button className="recent-vault-button" type="button" onClick={() => void reopenLastVault()}><History size={15} /><span>Open recent <b>{recentVaultName}</b></span><ArrowUpRight size={14} /></button>}
               {quickUnlockMode && <button className="quick-unlock-toggle" type="button" onClick={() => { setQuickUnlockMode(false); setMasterPassword(''); setShowMasterPassword(false); setError('') }}>Use full master password</button>}
               <label className="field-label" htmlFor="master-password">{quickUnlockMode ? 'Last 3 characters of master password' : 'Master password'}</label>
-              <div className="password-input-wrap"><input id="master-password" type={showMasterPassword ? 'text' : 'password'} autoComplete={quickUnlockMode ? 'off' : 'current-password'} maxLength={quickUnlockMode ? 3 : undefined} value={masterPassword} onChange={(event) => setMasterPassword(event.target.value)} placeholder={quickUnlockMode ? 'Enter the final 3 characters' : 'Enter your master password'} required /><button type="button" className="reveal-button" onClick={() => setShowMasterPassword((visible) => !visible)} aria-label={showMasterPassword ? 'Hide master password' : 'Show master password'} title={showMasterPassword ? 'Hide master password' : 'Show master password'}>{showMasterPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
+              <div className="password-input-wrap"><input id="master-password" type={showMasterPassword ? 'text' : 'password'} autoComplete={quickUnlockMode ? 'off' : 'current-password'} maxLength={quickUnlockMode ? 3 : undefined} value={masterPassword} onChange={(event) => setMasterPassword(event.target.value)} placeholder={quickUnlockMode ? 'Enter the final 3 characters' : 'Enter your master password'} required={quickUnlockMode || (!keyFile && !useYubiKey)} /><button type="button" className="reveal-button" onClick={() => setShowMasterPassword((visible) => !visible)} aria-label={showMasterPassword ? 'Hide master password' : 'Show master password'} title={showMasterPassword ? 'Hide master password' : 'Show master password'}>{showMasterPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
               <div className="hardware-row">
                 <div className="hardware-copy"><span className="yubi-icon"><Fingerprint size={17} /></span><span><b>YubiKey challenge-response</b><small>Use the key configured for this vault</small></span></div>
                 <label className="switch" aria-label="Use YubiKey challenge-response"><input type="checkbox" checked={useYubiKey || quickUnlockMode} disabled={quickUnlockMode} onChange={(event) => setUseYubiKey(event.target.checked)} /><span className="switch-track" /></label>
@@ -670,17 +1061,19 @@ function App() {
               </div></div>}
               {quickUnlockMode && <p className="quick-unlock-note">YubiKey challenge-response is still required.</p>}
               {error && <p className="form-error" role="alert">{error}</p>}
-              <button className="unlock-button" type="submit" disabled={!file || !masterPassword || busy}>
+              <button className="unlock-button" type="submit" disabled={!file || (!masterPassword && !keyFile && !useYubiKey) || busy}>
                 {busy ? <span className="spinner" /> : <LockKeyhole size={17} />}
                 {busy ? 'Unlocking vault' : 'Unlock vault'}
                 {!busy && <ArrowUpRight size={16} />}
               </button>
             </form>
+            <button className="create-vault-button" type="button" onClick={() => setCreateVaultOpen(true)}>Create a new database</button>
             <div className="panel-foot"><ShieldCheck size={14} /> Vault contents are processed on this device only</div>
           </div>
         </section>
         <footer className="page-footer"><span>Latch · Local password vault</span><span>NO TELEMETRY <i /> NO CLOUD</span></footer>
         {settingsOpen && <SettingsDialog preferences={preferences} onClose={() => setSettingsOpen(false)} onSave={savePreferences} />}
+        {createVaultOpen && <CreateVaultDialog slot={slot} onClose={() => setCreateVaultOpen(false)} onCreate={createVault} />}
       </main>
     )
   }
@@ -700,6 +1093,7 @@ function App() {
         </nav>
         <div className="sidebar-bottom">
           <div className="encryption-note"><ShieldCheck size={15} /><span>Encrypted at rest<br /><b>Protected by your key</b></span></div>
+          <button className="lock-action" onClick={() => setVaultSecurityOpen(true)}><KeyRound size={15} /> Password and key factors</button>
           <button className="lock-action" onClick={lockVault}><LogOut size={15} /> Lock vault</button>
         </div>
       </aside>
@@ -719,7 +1113,7 @@ function App() {
       </section>
       <section className="detail-column">
         {selectedEntry ? <>
-          <header className="detail-topbar"><span className="secure-label"><span /> SECURE SESSION</span><div className="detail-toolbar"><button className="icon-button" onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings"><Settings2 size={17} /></button><button className="icon-button" onClick={lockVault} aria-label="Lock vault" title="Lock vault"><LogOut size={17} /></button></div></header>
+          <header className="detail-topbar"><span className="secure-label"><span /> SECURE SESSION</span>{vaultNotice && <span className="vault-notice" role="status">{vaultNotice}</span>}<div className="detail-toolbar"><button className="icon-button" onClick={() => setVaultSecurityOpen(true)} aria-label="Password and key factors" title="Password and key factors"><KeyRound size={17} /></button><button className="icon-button" onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings"><Settings2 size={17} /></button><button className="icon-button" onClick={lockVault} aria-label="Lock vault" title="Lock vault"><LogOut size={17} /></button></div></header>
           <div className="detail-content">
             <div className="detail-mark"><KeyRound size={24} /></div><p className="eyebrow">{selectedEntry.parentGroup?.name || 'UNFILED'}</p><h2>{readField(selectedEntry, 'Title') || 'Untitled entry'}</h2>
             <div className="detail-divider" />
@@ -733,6 +1127,12 @@ function App() {
           <footer className="detail-footer"><ShieldCheck size={14} /> Secrets stay in this session <span>{copied ? 'Copied to clipboard' : ''}</span></footer>
         </> : <div className="empty-detail"><div className="detail-mark"><KeyRound size={24} /></div><h2>Select an entry</h2><p>Choose an item from your vault to view its details.</p></div>}
       </section>
+      {vaultSecurityOpen && <VaultSecurityDialog
+        protection={{ ...vaultProtection, hasKeyFile: Boolean(keyFileData) }}
+        keyFileName={keyFile?.name ?? ''}
+        onClose={() => setVaultSecurityOpen(false)}
+        onSave={changeVaultCredentials}
+      />}
       {entryDialogOpen && <div className="entry-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeEntryDialog() }}>
         <section className="entry-dialog" role="dialog" aria-modal="true" aria-labelledby="entry-dialog-title">
           <header className="entry-dialog-header"><div><p className="eyebrow">DATABASE ENTRY</p><h2 id="entry-dialog-title">Add entry</h2></div><button className="icon-button" type="button" onClick={closeEntryDialog} aria-label="Close dialog" title="Close dialog"><X size={18} /></button></header>
@@ -744,17 +1144,23 @@ function App() {
             <label className="dialog-field">Username<input autoComplete="off" value={newEntryDraft.username} onChange={(event) => setNewEntryDraft((draft) => ({ ...draft, username: event.target.value }))} /></label>
             <label className="dialog-field">Password</label>
             <div className="new-password-wrap"><input type={showNewPassword ? 'text' : 'password'} autoComplete="new-password" value={newEntryDraft.password} onChange={(event) => { setNewEntryDraft((draft) => ({ ...draft, password: event.target.value })); setGeneratedEntropyBits(null) }} /><button className="icon-button" type="button" onClick={() => setShowNewPassword((visible) => !visible)} aria-label={showNewPassword ? 'Hide new password' : 'Show new password'} title={showNewPassword ? 'Hide password' : 'Show password'}>{showNewPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button><button className={`icon-button generator-toggle ${generatorOpen ? 'active' : ''}`} type="button" onClick={() => setGeneratorOpen((open) => !open)} aria-label="Password generator" title="Password generator"><RefreshCw size={17} /></button></div>
-            {generatedEntropyBits !== null && <div className="entropy-summary"><span>Generated password entropy</span><strong>{generatedEntropyBits} bits</strong></div>}
+            {generatedEntropyBits !== null && <div className="entropy-summary"><span><b>{describeEntropyQuality(generatedEntropyBits)} quality</b><small>{generatedSecretKind === 'password' ? `${passwordLength} characters · ${selectedCharacterSets.join(', ')} (${passwordAlphabet.length}-character pool)` : `${passphraseWordCount} words · ${passphraseWords.length} choices per word`}</small></span><strong>{generatedEntropyBits} bits</strong></div>}
             {generatorOpen && <section className="password-generator" aria-label="Password generator">
-              <div className="generator-heading"><b>Generate password</b><span>{passwordAlphabet.length} characters</span></div>
-              <label className="generator-length">Length <output>{passwordLength}</output><input type="range" min="8" max="64" value={passwordLength} onChange={(event) => { setPasswordLength(Number(event.target.value)); setGeneratedEntropyBits(null) }} /></label>
-              <div className="generator-options">
-                <label><input type="checkbox" checked={characterOptions.lowercase} onChange={(event) => { setCharacterOptions((options) => ({ ...options, lowercase: event.target.checked })); setGeneratedEntropyBits(null) }} /> Lowercase</label>
-                <label><input type="checkbox" checked={characterOptions.uppercase} onChange={(event) => { setCharacterOptions((options) => ({ ...options, uppercase: event.target.checked })); setGeneratedEntropyBits(null) }} /> Uppercase</label>
-                <label><input type="checkbox" checked={characterOptions.numbers} onChange={(event) => { setCharacterOptions((options) => ({ ...options, numbers: event.target.checked })); setGeneratedEntropyBits(null) }} /> Numbers</label>
-                <label><input type="checkbox" checked={characterOptions.symbols} onChange={(event) => { setCharacterOptions((options) => ({ ...options, symbols: event.target.checked })); setGeneratedEntropyBits(null) }} /> Symbols</label>
+              <div className="generator-heading"><b>Generate {generatorMode}</b><span>{generatorMode === 'password' ? `${passwordAlphabet.length} possible characters` : `${passphraseWords.length} possible words`}</span></div>
+              <div className="generator-modes" role="group" aria-label="Secret generator type">
+                <button type="button" className={generatorMode === 'password' ? 'selected' : ''} onClick={() => { setGeneratorMode('password'); setGeneratedEntropyBits(null) }}>Password</button>
+                <button type="button" className={generatorMode === 'passphrase' ? 'selected' : ''} onClick={() => { setGeneratorMode('passphrase'); setGeneratedEntropyBits(null) }}>Passphrase</button>
               </div>
-              <div className="generator-footer"><span>{passwordAlphabet ? `Estimated entropy: ${Math.floor(passwordLength * Math.log2(passwordAlphabet.length))} bits` : 'Select a character set'}</span><button className="generate-button" type="button" onClick={generateDraftPassword} disabled={!passwordAlphabet}><RefreshCw size={15} /> Generate</button></div>
+              {generatorMode === 'password' ? <>
+                <label className="generator-length">Length <output>{passwordLength}</output><input type="range" min="8" max="64" value={passwordLength} onChange={(event) => { setPasswordLength(Number(event.target.value)); setGeneratedEntropyBits(null) }} /></label>
+                <div className="generator-options">
+                  <label><input type="checkbox" checked={characterOptions.lowercase} onChange={(event) => { setCharacterOptions((options) => ({ ...options, lowercase: event.target.checked })); setGeneratedEntropyBits(null) }} /> Lowercase</label>
+                  <label><input type="checkbox" checked={characterOptions.uppercase} onChange={(event) => { setCharacterOptions((options) => ({ ...options, uppercase: event.target.checked })); setGeneratedEntropyBits(null) }} /> Uppercase</label>
+                  <label><input type="checkbox" checked={characterOptions.numbers} onChange={(event) => { setCharacterOptions((options) => ({ ...options, numbers: event.target.checked })); setGeneratedEntropyBits(null) }} /> Numbers</label>
+                  <label><input type="checkbox" checked={characterOptions.symbols} onChange={(event) => { setCharacterOptions((options) => ({ ...options, symbols: event.target.checked })); setGeneratedEntropyBits(null) }} /> Symbols</label>
+                </div>
+              </> : <label className="generator-length">Words <output>{passphraseWordCount}</output><input type="range" min="4" max="20" value={passphraseWordCount} onChange={(event) => { setPassphraseWordCount(Number(event.target.value)); setGeneratedEntropyBits(null) }} /></label>}
+              <div className="generator-footer"><span>Quality: {entropyQuality} · {generatorMode === 'password' ? `${passwordLength} characters; character sets: ${selectedCharacterSets.join(', ') || 'none'}` : `${passphraseWordCount} words`} · Estimated entropy: {estimatedEntropyBits} bits</span><button className="generate-button" type="button" onClick={generateDraftSecret} disabled={generatorMode === 'password' && !passwordAlphabet}><RefreshCw size={15} /> Generate</button></div>
             </section>}
             <label className="dialog-field">TOTP seed or otpauth URI<input type="password" autoComplete="off" value={newEntryDraft.totp} onChange={(event) => setNewEntryDraft((draft) => ({ ...draft, totp: event.target.value }))} placeholder="Optional" /></label>
             <label className="dialog-field">Website<input type="url" value={newEntryDraft.url} onChange={(event) => setNewEntryDraft((draft) => ({ ...draft, url: event.target.value }))} /></label>

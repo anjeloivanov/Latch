@@ -35,6 +35,9 @@
 .file-copy b { display: block; overflow: hidden; color: #354139; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .file-copy small { display: block; margin-top: 4px; color: #8b948e; font-size: 10px; }
 .browse-action { padding: 6px 9px; color: var(--green); background: #f1f6f1; border-radius: 4px; font-size: 10px; font-weight: 600; }
+.key-file-picker { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -7px 0 17px; color: #66736a; font-size: 10px; }
+.key-file-picker small { color: #929b94; }
+.key-file-picker input { max-width: 220px; color: #728078; font-size: 9px; }
 .recent-vault-button { width: 100%; display: flex; align-items: center; gap: 8px; margin: -10px 0 17px; padding: 8px 10px; color: #63736a; background: #f6f8f4; border: 1px solid #e8ede6; border-radius: 5px; text-align: left; font-size: 10px; cursor: pointer; }
 .recent-vault-button:hover { color: var(--green); border-color: #b7cfbd; }
 .recent-vault-button span { min-width: 0; flex: 1; }
@@ -71,6 +74,8 @@
 .spinner { width: 15px; height: 15px; border: 2px solid #ffffff66; border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
 .panel-foot { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 17px; color: #929a94; font-size: 9px; }
 .panel-foot svg { color: #689277; }
+.create-vault-button { display: block; margin: 15px auto 0; padding: 0; color: var(--green); background: transparent; border: 0; font-size: 11px; font-weight: 600; cursor: pointer; }
+.create-vault-button:hover { color: var(--green-dark); text-decoration: underline; }
 .page-footer { display: flex; align-items: center; justify-content: space-between; min-height: 53px; border-top: 1px solid var(--line); color: #9aa19b; font: 9px var(--mono); }
 .page-footer > span:last-child { display: flex; align-items: center; gap: 8px; }
 .page-footer i { width: 4px; height: 4px; border-radius: 50%; background: var(--orange); }
@@ -123,6 +128,7 @@
 .empty-list span { font-size: 10px; }
 .detail-column { min-width: 0; min-height: 100vh; display: flex; flex-direction: column; background: #fbfcf9; }
 .detail-topbar { height: 66px; display: flex; align-items: center; justify-content: space-between; padding: 0 28px; border-bottom: 1px solid #e9ece6; }
+.vault-notice { flex: 1; overflow: hidden; margin: 0 12px; color: #47745b; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .secure-label { color: #87918a; font-size: 9px; }
 .secure-label span { width: 6px; height: 6px; box-shadow: none; }
 .icon-button { display: grid; place-items: center; width: 32px; height: 32px; color: #79837c; background: transparent; border: 0; border-radius: 5px; cursor: pointer; }
@@ -252,16 +258,21 @@
 .generator-heading, .generator-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .generator-heading b { color: #39453d; font-size: 12px; }
 .generator-heading span { color: #87918a; font: 10px var(--mono); }
+.generator-modes { display: flex; gap: 3px; margin-top: 12px; padding: 3px; background: #edf1eb; border-radius: 5px; }
+.generator-modes button { flex: 1; min-height: 29px; color: #7d867f; background: transparent; border: 0; border-radius: 4px; font-size: 10px; cursor: pointer; }
+.generator-modes button.selected { color: #285d46; background: #fff; box-shadow: 0 1px 3px #293e2f1a; }
 .generator-length { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; margin-top: 15px; color: #58635c; font-size: 11px; }
 .generator-length output { color: #2e765a; font: 12px var(--mono); }
 .generator-length input { grid-column: 1 / -1; width: 100%; accent-color: var(--green); }
 .generator-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 12px 0 15px; }
 .generator-options label { display: flex; align-items: center; gap: 8px; color: #59645d; font-size: 11px; cursor: pointer; }
 .generator-options input { width: 14px; height: 14px; margin: 0; accent-color: var(--green); }
-.generator-footer > span { color: #758179; font: 10px var(--mono); }
+.generator-footer > span { flex: 1; color: #758179; font: 10px/1.5 var(--mono); }
 .generate-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 11px; color: #fff; background: var(--green); border: 0; border-radius: 5px; font-size: 11px; font-weight: 600; cursor: pointer; }
 .generate-button:disabled { opacity: .45; cursor: not-allowed; }
-.entropy-summary { display: flex; align-items: center; justify-content: space-between; margin: -3px 0 15px; padding: 9px 10px; background: #edf4ee; border-radius: 5px; color: #5e7064; font-size: 11px; }
+.entropy-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -3px 0 15px; padding: 9px 10px; background: #edf4ee; border-radius: 5px; color: #5e7064; font-size: 11px; }
+.entropy-summary b { display: block; color: #286246; font-size: 11px; }
+.entropy-summary small { display: block; margin-top: 4px; color: #718076; font-size: 9px; line-height: 1.45; }
 .entropy-summary strong { color: #286246; font: 600 12px var(--mono); }
 .entry-dialog-actions { position: sticky; bottom: -20px; display: flex; justify-content: flex-end; gap: 9px; margin: 3px -24px -20px; padding: 13px 24px; background: #fff; border-top: 1px solid #e8ece6; }
 .cancel-button, .save-entry-button { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border-radius: 5px; font-size: 12px; font-weight: 600; cursor: pointer; }
@@ -293,6 +304,11 @@
 .quick-unlock-setting b { display: block; color: #3d4a41; font-size: 12px; }
 .quick-unlock-setting small { display: block; margin-top: 5px; color: #78847b; font-size: 10px; font-weight: 400; line-height: 1.55; }
 .settings-note { margin: 0 0 14px 26px; color: #728078; font-size: 10px; line-height: 1.5; }
+.credential-keyfile { margin: 15px 0; padding: 13px; background: #f7f9f5; border: 1px solid #e5ebe3; border-radius: 6px; }
+.credential-keyfile > b { display: block; color: #3d4a41; font-size: 12px; }
+.credential-keyfile > small { display: block; margin: 5px 0 11px; color: #78847b; font-size: 10px; }
+.credential-keyfile .dialog-field { margin: 10px 0; }
+.credential-keyfile > .cancel-button { min-height: 33px; gap: 7px; font-size: 10px; }
 @media (max-width: 520px) {
   .settings-dialog .entry-dialog-header { padding-inline: 17px; }
   .settings-form { padding-inline: 17px; }

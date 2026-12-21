@@ -1,7 +1,7 @@
 {
   "name": "password-manager",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "main": "electron/main.cjs",
   "description": "Offline desktop password vault",
@@ -17,12 +17,20 @@
   "build": {
     "appId": "com.latch.password-manager",
     "productName": "Latch",
+    "files": [
+      "!release{,/**/*}",
+      "!node_modules{,/**/*}"
+    ],
+    "afterPack": "scripts/after-pack.cjs",
     "directories": {
       "output": "release"
     },
     "win": {
       "target": "msi",
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "electronLanguages": [
+        "en-US"
+      ]
     },
     "msi": {
       "perMachine": false

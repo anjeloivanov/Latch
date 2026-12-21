@@ -1,6 +1,6 @@
 # Latch
 
-Latch is a local Windows desktop viewer for KeePass KDBX vaults. It opens a vault with a master password and, when configured in the vault, a YubiKey HMAC-SHA1 challenge-response factor.
+Latch is a local Windows desktop app for KeePass KDBX vaults. It opens and creates databases protected by a master password, an optional key file, and optional YubiKey HMAC-SHA1 challenge-response.
 
 ## Run
 
@@ -21,15 +21,17 @@ Do not configure a new slot on a key that already protects a vault: programming 
 
 ## Current Scope
 
-- Opens KDBX 3 and KDBX 4 vaults using a master password and optional YubiKey challenge-response.
+- Opens KDBX 3 and KDBX 4 vaults using a master password, optional key file, and optional YubiKey challenge-response.
+- Creates KDBX 4 vaults and can generate a KeePass-compatible key file or use an existing key file.
+- Changes or removes a vault's master password, key file, or YubiKey challenge-response requirement. Credential changes create a timestamped backup beside the KDBX file; they do not program YubiKey slots.
 - Argon2 KDF support is for version 1.3. Vaults requiring a key file or another Argon2 version are not supported yet.
 - Existing entries can be searched, viewed, revealed, and copied; new entries can be added and saved to the opened KDBX. Editing existing entries is not supported yet.
 - New entries can include a Base32 TOTP seed or `otpauth://` URI.
-- The password generator uses Web Crypto and reports estimated entropy bits from the selected length and character pool.
+- Password and passphrase generators use Web Crypto and show an estimated quality, character sets or word count, and entropy. These entropy-based quality estimates assume independent random selection.
 - Displays and copies RFC 6238 TOTP codes from `otpauth://` URIs, KeePassXC `TOTP Seed` / `TOTP Settings`, KeePass2 `TimeOtp-*`, and KeeOTP fields.
 - A TOTP seed stored in the same vault is convenient but is not an independent second factor from that vault.
 - Latch remembers and preselects the last opened vault, and remembers the selected YubiKey slot.
-- The vault locks after five minutes of inactivity by default. Auto-lock, copied username/password clearing, and TOTP clipboard clearing are configurable separately in Settings; both clipboard timers default to 15 seconds.
+- The vault always locks after 10 minutes of inactivity. Copied username/password clearing and TOTP clipboard clearing can be configured separately in Settings; both clipboard timers default to 15 seconds.
 - Quick unlock is opt-in and enrolls only after a full-password unlock used YubiKey challenge-response. It stores the master password using Electron `safeStorage` (Windows DPAPI), checks the last three characters only after an inactivity lock, and still requires the database's YubiKey challenge-response. Starting or reopening Latch and manually locking the vault always require the full master password; quick unlock is not offered before an inactivity lock. The three-character check is a convenience gate, not a standalone security factor. Windows DPAPI protects against other Windows accounts, not other apps running as the same user.
 - Vault data is processed locally. Latch does not sync or upload vault contents.
 
