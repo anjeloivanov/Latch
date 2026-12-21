@@ -147,6 +147,7 @@ function createWindow() {
     minHeight: 620,
     backgroundColor: '#f3f4f0',
     title: 'Latch',
+    icon: path.join(__dirname, '..', 'build', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -172,9 +173,20 @@ ipcMain.handle('yubikey:challenge', async (event, challengeHex, slot) => {
   }
   if (slot !== '1' && slot !== '2') return { ok: false, error: 'Invalid YubiKey slot.' }
 
-  const installRoots = [process.env.ProgramW6432, process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean)
+  const installRoots = [
+    process.env.ProgramW6432,
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'),
+  ].filter(Boolean)
   const executablePaths = process.platform === 'win32'
-    ? [...new Set(installRoots.map((root) => path.join(root, 'Yubico', 'YubiKey Manager CLI', 'ykman.exe'))), 'ykman.exe']
+    ? [
+        ...new Set(installRoots.flatMap((root) => [
+          path.join(root, 'Yubico', 'YubiKey Manager CLI', 'ykman.exe'),
+          path.join(root, 'Yubico', 'YubiKey Manager', 'ykman.exe'),
+        ])),
+        'ykman.exe',
+      ]
     : ['ykman']
   let commandResult
 
@@ -199,7 +211,12 @@ ipcMain.handle('yubikey:challenge', async (event, challengeHex, slot) => {
     }
   }
 
-  if (!commandResult) return { ok: false, error: 'YubiKey Manager executable was not found.' }
+  if (!commandResult) {
+    return {
+      ok: false,
+      error: 'YubiKey Manager CLI (ykman.exe) was not found. Install the YubiKey Manager CLI or add its folder to PATH, then restart Latch.',
+    }
+  }
   const response = commandResult.stdout.trim().replace(/^response:\s*/i, '')
   if (!/^[0-9a-f]{40}$/i.test(response)) {
     return { ok: false, error: 'YubiKey returned an unexpected response. Check its OTP slot configuration.' }

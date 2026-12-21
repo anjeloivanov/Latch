@@ -298,7 +298,6 @@ function App() {
       setSlot(savedPreferences.yubiKeySlot)
       setUseYubiKey(true)
       setQuickUnlockAvailable(savedPreferences.quickUnlockAvailable)
-      setQuickUnlockMode(savedPreferences.quickUnlockAvailable)
       if (recentVault.ok) {
         const data = new Uint8Array(recentVault.data).buffer as ArrayBuffer
         setFile(new File([data], recentVault.name, { type: 'application/octet-stream' }))
@@ -619,7 +618,7 @@ function App() {
     setShowMasterPassword(false)
     setShowPassword(false)
     setMasterPassword('')
-    setQuickUnlockMode(quickUnlockAvailable)
+    setQuickUnlockMode(false)
   }
 
   if (!database) {
@@ -658,7 +657,7 @@ function App() {
                 <input id="vault-file" type="file" accept=".kdbx,application/octet-stream" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setError('') }} />
               </label>
               {recentVaultName && !file && <button className="recent-vault-button" type="button" onClick={() => void reopenLastVault()}><History size={15} /><span>Open recent <b>{recentVaultName}</b></span><ArrowUpRight size={14} /></button>}
-              {quickUnlockAvailable && <button className="quick-unlock-toggle" type="button" onClick={() => { setQuickUnlockMode((mode) => !mode); setMasterPassword(''); setError('') }}>{quickUnlockMode ? 'Use full master password' : 'Quick unlock'}</button>}
+              {quickUnlockMode && <button className="quick-unlock-toggle" type="button" onClick={() => { setQuickUnlockMode(false); setMasterPassword(''); setShowMasterPassword(false); setError('') }}>Use full master password</button>}
               <label className="field-label" htmlFor="master-password">{quickUnlockMode ? 'Last 3 characters of master password' : 'Master password'}</label>
               <div className="password-input-wrap"><input id="master-password" type={showMasterPassword ? 'text' : 'password'} autoComplete={quickUnlockMode ? 'off' : 'current-password'} maxLength={quickUnlockMode ? 3 : undefined} value={masterPassword} onChange={(event) => setMasterPassword(event.target.value)} placeholder={quickUnlockMode ? 'Enter the final 3 characters' : 'Enter your master password'} required /><button type="button" className="reveal-button" onClick={() => setShowMasterPassword((visible) => !visible)} aria-label={showMasterPassword ? 'Hide master password' : 'Show master password'} title={showMasterPassword ? 'Hide master password' : 'Show master password'}>{showMasterPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
               <div className="hardware-row">

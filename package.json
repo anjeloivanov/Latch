@@ -4,12 +4,29 @@
   "version": "0.0.0",
   "type": "module",
   "main": "electron/main.cjs",
+  "description": "Offline desktop password vault",
+  "author": "Latch",
   "scripts": {
     "dev": "concurrently -k --success command-1 \"vite --host 127.0.0.1 --strictPort\" \"wait-on http://127.0.0.1:5173 && electron . --dev\"",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "package:msi": "npm run build && node scripts/package-msi.cjs",
     "preview": "vite preview",
     "start": "electron ."
+  },
+  "build": {
+    "appId": "com.latch.password-manager",
+    "productName": "Latch",
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": "msi",
+      "icon": "build/icon.ico"
+    },
+    "msi": {
+      "perMachine": false
+    }
   },
   "overrides": {
     "@xmldom/xmldom": "0.8.15"
@@ -32,6 +49,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "concurrently": "^10.0.7",
     "electron": "^45.3.2",
+    "electron-builder": "^26.18.0",
     "oxlint": "^1.90.0",
     "typescript": "~7.0.2",
     "vite": "^8.3.6",
