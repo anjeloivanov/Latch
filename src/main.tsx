@@ -5,8 +5,6 @@ import '@fontsource/dm-sans/500.css'
 import '@fontsource/dm-sans/600.css'
 import '@fontsource/dm-sans/700.css'
 import '@fontsource/dm-mono/400.css'
-import '@fontsource/newsreader/500.css'
-import '@fontsource/newsreader/600.css'
 import './index.css'
 import App from './App.tsx'
 

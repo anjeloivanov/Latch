@@ -9,9 +9,11 @@ contextBridge.exposeInMainWorld('vaultBridge', {
   createVault: (name, data, slot) => ipcRenderer.invoke('vault:create', name, data, slot),
   saveKeyFile: (data) => ipcRenderer.invoke('key-file:save', data),
   saveLastVault: (data) => ipcRenderer.invoke('vault:save-last', data),
+  checkCurrentVault: () => ipcRenderer.invoke('vault:check-current'),
   saveVaultCredentials: (data, slot) => ipcRenderer.invoke('vault:save-credentials', data, slot),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
   storeQuickUnlockPassword: (password) => ipcRenderer.invoke('quick-unlock:store-password', password),
+  clearQuickUnlock: () => ipcRenderer.invoke('quick-unlock:clear'),
   verifyQuickUnlock: (lastThree) => ipcRenderer.invoke('quick-unlock:verify', lastThree),
 })

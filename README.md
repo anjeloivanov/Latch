@@ -24,7 +24,7 @@ Do not configure a new slot on a key that already protects a vault: programming 
 - Opens KDBX 3 and KDBX 4 vaults using a master password, optional key file, and optional YubiKey challenge-response.
 - Creates KDBX 4 vaults and can generate a KeePass-compatible key file or use an existing key file.
 - Changes or removes a vault's master password, key file, or YubiKey challenge-response requirement. Credential changes create a timestamped backup beside the KDBX file; they do not program YubiKey slots.
-- Argon2 KDF support is for version 1.3. Vaults requiring a key file or another Argon2 version are not supported yet.
+- Argon2 KDF support is for version 1.3. Vaults requiring another Argon2 version are not supported yet.
 - Existing entries can be searched, viewed, revealed, and copied; new entries can be added and saved to the opened KDBX. Editing existing entries is not supported yet.
 - New entries can include a Base32 TOTP seed or `otpauth://` URI.
 - Password and passphrase generators use Web Crypto and show an estimated quality, character sets or word count, and entropy. These entropy-based quality estimates assume independent random selection.
@@ -37,4 +37,4 @@ Do not configure a new slot on a key that already protects a vault: programming 
 
 ## Windows installer
 
-Run `npm run package:msi` on Windows to build the app and create an MSI installer in `release/`. The installer does not bundle YubiKey Manager CLI; install that separately to use YubiKey challenge-response.
+Run `npm run package:msi` on Windows to build the app and create an MSI installer in `release/`. The installer uses a guided setup flow with per-user or per-machine installation scope; choosing per-machine also allows changing the install location. A desktop shortcut is created on a fresh install, and the final setup screen lets you launch Latch. The installer does not bundle YubiKey Manager CLI; install that separately to use YubiKey challenge-response.

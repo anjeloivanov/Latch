@@ -29,6 +29,7 @@ declare global {
         | { ok: false; cancelled?: boolean; error?: string }
       >
       saveLastVault(data: Uint8Array): Promise<{ ok: true } | { ok: false; error: string }>
+      checkCurrentVault(): Promise<{ ok: true } | { ok: false; error: string }>
       saveVaultCredentials(data: Uint8Array, slot: '1' | '2'): Promise<
         | { ok: true; backupName: string; warning?: string }
         | { ok: false; error: string }
@@ -39,6 +40,7 @@ declare global {
         | { ok: false; error: string }
       >
       storeQuickUnlockPassword(password: string): Promise<{ ok: true } | { ok: false; error: string }>
+      clearQuickUnlock(): Promise<{ ok: true } | { ok: false; error: string }>
       verifyQuickUnlock(lastThree: string): Promise<
         | { ok: true; password: string }
         | { ok: false; error: string }
